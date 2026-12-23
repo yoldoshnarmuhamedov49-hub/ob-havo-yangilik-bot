@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: ob-havo-yangilik-bot
+    env: python
+    plan: free
+    branch: main
+    region: virginia
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_ID
+        sync: false
+      - key: KEEPALIVE_ENABLED
+        value: "true"
+      - key: KEEPALIVE_INTERVAL_SECONDS
+        value: "300"
+      - key: DEFAULT_TIMEZONE
+        value: "Asia/Tashkent"

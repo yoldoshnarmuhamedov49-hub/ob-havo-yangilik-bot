@@ -1,0 +1,22 @@
+name: Keepalive
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Health check Render service
+        env:
+          HEALTH_URL: ${{ vars.HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "HEALTH_URL repository variable belgilanmagan — tekshiruv o'tkazib yuborildi."
+            exit 0
+          fi
+          curl -fsS --retry 2 --retry-delay 5 --max-time 20 "$HEALTH_URL"
+          echo ""

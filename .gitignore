@@ -1,0 +1,39 @@
+# Maxfiy ma'lumotlar
+.env
+.env.*
+!.env.example
+
+# Virtual muhit
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Ma'lumotlar bazasi va zaxira nusxalar
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Loglar
+logs/
+*.log
+
+# Muharrir va OS fayllari
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Test qamrovi
+.coverage
+htmlcov/

@@ -1,0 +1,22 @@
+# Meteora AI Bot — Loyiha holati
+
+- Papka: `C:\Users\yoldo\meteora_ai_bot`
+- Til: O‘zbek tili (lotin yozuvi)
+- Asosiy texnologiyalar: Python 3.11+, aiogram 3.x, aiosqlite, APScheduler, aiohttp, Open-Meteo API, feedparser, pytest.
+- Konfiguratsiya: `.env` mahalliy sozlangan (`.gitignore` da himoyalangan, GitHub ga yuklanmaydi).
+- Bajarilgan yaxshilanishlar:
+  - `services/api_client.py`: qayta urinish tugaganda `last_error.message` (`AttributeError`) xatosi `str(last_error)` ga tuzatildi.
+  - `bot/handlers/common.py`, `weather.py`, `ai.py`: HTML escaping (`esc(...)`) qo‘shildi.
+  - `bot/middlewares/subscription.py`: `/admin` tekshiruvi argumentlar va `@username` holatlarini ham qamrab oladi.
+  - `bot/handlers/weather.py` va `bot/keyboards/inline.py`: 3 / 7 / 14 kunlik prognoz inline almashgichi qo‘shildi.
+  - `bot/handlers/settings.py` va `bot/keyboards/inline.py`: sozlamalar ichiga «Shaharni almashtirish» tugmasi qo‘shildi.
+  - `bot/handlers/news.py`, `scheduler/jobs.py`, `utils/constants.py`: yangiliklar bo‘limini global yoqish/o‘chirish (`news_enabled`) qo‘shildi.
+  - `bot/handlers/admin.py` va `bot/keyboards/admin.py`:
+    - `monitor_interval_minutes` o‘zgarganda `scheduler_manager.reschedule_monitor(int(value))` endi haqiqiy qiymatni uzatadi;
+    - foydalanuvchiga shaxsiy xabar yuborish (`adm:umsg:`);
+    - majburiy obuna kanalini tahrirlash (`adm:chedit:`);
+    - ommaviy xabarda video va `[[Matn | https://havola]]` inline tugmalar qo‘llab-quvvatlovi;
+    - RSS manbasini tahrirlash (`adm:nedit:`), yangiliklar bo‘limini yoqish/o‘chirish (`adm:newstog`), qo‘lda yuborish (`adm:nsend`).
+  - `.github/workflows/keepalive.yml`: takroriy `curl` olib tashlandi, `-fsS --max-time 15` va `vars.HEALTH_URL` qo‘shildi.
+  - `README.md`: to‘liq va to‘g‘ri o‘zbek tilida qayta yozildi.
+  - `tests/test_main_health.py` va `tests/test_scheduler_jobs.py`: barcha xatolar tuzatildi; `tests/test_fixes_and_features.py` qo‘shildi.
