@@ -195,7 +195,8 @@ def format_current_weather(
     lines.append("")
     lines.append(f"🕒 Yangilangan vaqt: {format_updated_time(cur.get('time') or now_local)}")
     lines.append("")
-    lines.append("<i>Ma’lumot manbasi: Open-Meteo</i>")
+    source_name = str((data.get("_meta") or {}).get("provider") or "Open-Meteo")
+    lines.append(f"<i>Ma’lumot manbasi: {esc(source_name)}</i>")
     return "\n".join(lines)
 
 

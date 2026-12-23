@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 from typing import Any
 
 from config import Settings
@@ -69,6 +70,7 @@ class Translator:
         self.settings = settings
         self.api = api
         self.repo = repo
+        self._mymemory_cooldown_until: float = 0.0
 
     @staticmethod
     def _cache_key(text: str, source: str, target: str = "uz") -> str:
@@ -130,6 +132,8 @@ class Translator:
         return None
 
     async def _translate_mymemory(self, text: str, source: str) -> str | None:
+        if time.monotonic() < self._mymemory_cooldown_until:
+            return None
         translated_parts: list[str] = []
         for chunk in _chunks(text):
             try:
@@ -140,10 +144,15 @@ class Translator:
                     ttl=TRANSLATION_TTL_SECONDS,
                     use_cache=False,
                     stale_ok=False,
-                    retries=1,
+                    retries=0,
+                    retry_on_429=False,
                 )
             except ApiError as exc:
-                logger.info("MyMemory tarjima xatosi: %s", exc)
+                if exc.status == 429:
+                    self._mymemory_cooldown_until = time.monotonic() + 1800
+                    logger.warning("MyMemory HTTP 429: 30 daqiqalik tanaffus yoqildi")
+                else:
+                    logger.info("MyMemory tarjima xatosi: %s", exc)
                 return None
             status = data.get("responseStatus")
             response_data = data.get("responseData") or {}

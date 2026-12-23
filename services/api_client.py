@@ -55,7 +55,9 @@ class ApiClient:
         self._session_lock = asyncio.Lock()
         self._inflight: dict[str, asyncio.Task[Any]] = {}
         self._inflight_lock = asyncio.Lock()
-        self._default_headers = {"User-Agent": "MeteoraAI/1.0 (Telegram weather bot)"}
+        self._default_headers = {
+            "User-Agent": "MeteoraAI/1.0 (+https://github.com/yoldoshnarmuhamedov49-hub/ob-havo-yangilik-bot)"
+        }
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is not None and not self._session.closed:
@@ -117,6 +119,7 @@ class ApiClient:
         stale_ok: bool = True,
         headers: dict[str, str] | None = None,
         retries: int = 2,
+        retry_on_429: bool = True,
     ) -> dict[str, Any]:
         norm = _normalize_params(params)
         cache_key = _make_cache_key(service, url, norm)
@@ -157,6 +160,8 @@ class ApiClient:
                         body_preview = (await response.text(errors="ignore"))[:200].replace("\n", " ")
                         await self._log(service, url, "GET", response.status, False, duration_ms, f"HTTP {response.status}: {body_preview}")
                         last_error = ApiError(f"HTTP {response.status}", service, response.status)
+                        if response.status == 429 and not retry_on_429:
+                            raise last_error
                         if response.status not in (429, 500, 502, 503, 504):
                             raise last_error
                 except ApiError:
@@ -172,7 +177,11 @@ class ApiClient:
         try:
             data = await self._coalesce(cache_key, fetch)
             result = dict(data)
-            result["_meta"] = {"cached": False, "stale": False, "fetched_at": iso_utc()}
+            meta = dict(result.get("_meta") or {})
+            meta.setdefault("cached", False)
+            meta.setdefault("stale", False)
+            meta.setdefault("fetched_at", iso_utc())
+            result["_meta"] = meta
             return result
         except Exception as exc:
             if cached is not None and stale_ok:
