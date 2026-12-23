@@ -644,6 +644,14 @@ class Repository:
             clean[key] = value
         if not clean:
             return await self.get_required_channel(channel_id)
+        if "chat_id" in clean:
+            clean["chat_id"] = str(clean["chat_id"]).strip()
+            duplicate = await self.db.fetchone(
+                "SELECT id FROM required_channels WHERE chat_id = ? AND id != ?",
+                (clean["chat_id"], channel_id),
+            )
+            if duplicate:
+                raise ValueError("Bu kanal allaqachon qo‘shilgan.")
         clean["updated_at"] = iso_utc()
         assignments = ", ".join(f"{col} = ?" for col in clean)
         await self.db.execute(

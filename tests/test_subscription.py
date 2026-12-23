@@ -53,6 +53,11 @@ def test_chat_target_and_channel_link():
     assert _chat_target("-1001234567890") == -1001234567890
     assert _chat_target("  -100 ") == -100
     assert _chat_target("@meteora_kanal") == "@meteora_kanal"
+    # Eski yozuvlardagi havola ko‘rinishidagi chat_id ham to‘g‘ri normallashtiriladi.
+    assert _chat_target("https://t.me/meteora_kanal") == "@meteora_kanal"
+    assert _chat_target("t.me/meteora_kanal") == "@meteora_kanal"
+    assert _chat_target("https://t.me/c/1234567890/45") == -1001234567890
+    assert _chat_target("https://t.me/+AbCd") == "https://t.me/+AbCd"
     assert _channel_link({"username": "@meteora_kanal"}) == "https://t.me/meteora_kanal"
     assert _channel_link({"username": None, "invite_link": "https://t.me/+AbCd"}) == "https://t.me/+AbCd"
     assert _channel_link({"username": "kanal", "invite_link": "tg://resolve?domain=kanal"}) == "tg://resolve?domain=kanal"

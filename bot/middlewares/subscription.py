@@ -16,7 +16,7 @@ from aiogram.types import (
 )
 
 from database.repository import Repository
-from utils.helpers import esc
+from utils.helpers import esc, normalize_channel_ref
 from utils.time_utils import now_utc, parse_utc
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,11 @@ def _chat_target(chat_id: Any) -> int | str:
     text = str(chat_id).strip()
     if text.lstrip("-").isdigit():
         return int(text)
-    return text
+    try:
+        normalized, _ = normalize_channel_ref(text)
+    except ValueError:
+        return text
+    return int(normalized) if normalized.lstrip("-").isdigit() else normalized
 
 
 def build_subscription_prompt(pending: list[dict[str, Any]]) -> tuple[str, InlineKeyboardMarkup]:

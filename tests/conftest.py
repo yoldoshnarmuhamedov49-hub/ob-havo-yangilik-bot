@@ -7,6 +7,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import GetChat
 
 from config import Settings
 from database.db import Database
@@ -220,6 +222,8 @@ class FakeBot:
         self.member_status: dict[Any, str] = {}
         self.member_error: BaseException | None = None
         self.member_calls: list[tuple[Any, int]] = []
+        self.chats: dict[Any, Any] = {}
+        self.chat_errors: dict[Any, BaseException] = {}
         self.fail_for: set[int] = set()
         self.id = 999
         self.username = "meteora_test_bot"
@@ -248,6 +252,13 @@ class FakeBot:
             raise self.member_error
         status = self.member_status.get((chat_id, user_id), self.member_status.get(user_id, "left"))
         return SimpleNamespace(status=status, is_member=status == "member")
+
+    async def get_chat(self, chat_id: Any) -> Any:
+        if chat_id in self.chat_errors:
+            raise self.chat_errors[chat_id]
+        if chat_id not in self.chats:
+            raise TelegramBadRequest(GetChat(chat_id=chat_id), "Bad Request: chat not found")
+        return self.chats[chat_id]
 
     async def get_me(self) -> Any:
         return SimpleNamespace(id=self.id, username=self.username, first_name=self.first_name, full_name=self.full_name)

@@ -70,6 +70,7 @@ from utils.constants import (
 )
 from utils.helpers import (
     esc,
+    normalize_channel_ref,
     normalize_city_query,
     setting_display_value,
     truncate,
@@ -740,7 +741,7 @@ async def admin_channel_edit_callback(callback: CallbackQuery, state: Any, repo:
         f"Joriy: <code>{esc(channel.get('chat_id') or '')} | {esc(channel.get('title') or '')} | "
         f"{esc('@' + str(channel['username']).lstrip('@') if channel.get('username') else '')} | "
         f"{esc(channel.get('invite_link') or '')}</code>\n\n"
-        "Yangi qiymatni quyidagi formatda yuboring:\n"
+        "Yangi qiymatni havola, <code>@username</code>, <code>-100...</code> ID yoki to‘liq formatda yuboring:\n"
         "<code>chat_id | nomi | @username | taklif havolasi</code>",
         reply_markup=cancel_keyboard(),
     )
@@ -793,12 +794,15 @@ async def admin_channel_add_callback(callback: CallbackQuery, state: Any, repo: 
     await safe_answer(
         callback.message,
         "➕ <b>Yangi majburiy kanal qo‘shish</b>\n\n"
-        "Quyidagi ko‘rinishda yuboring:\n"
-        "<code>chat_id | nomi | @username | taklif havolasi</code>\n\n"
-        "Misollar:\n"
-        "• <code>-1001234567890 | Meteora yangiliklari | @meteora_news | https://t.me/+abc</code>\n"
-        "• <code>@meteora_news | Meteora yangiliklari</code>\n\n"
-        "Faqat <code>chat_id | nomi</code> qismi majburiy. Bot kanalda administrator bo‘lishi shart.",
+        "Quyidagilardan birini yuboring:\n"
+        "• Kanal/guruh havolasi: <code>https://t.me/meteora_news</code>\n"
+        "• Username: <code>@meteora_news</code>\n"
+        "• Raqamli ID: <code>-1001234567890</code>\n"
+        "• To‘liq format: <code>chat_id | nomi | @username | taklif havolasi</code>\n\n"
+        "Misol: <code>-1001234567890 | Meteora yangiliklari | @meteora_news | https://t.me/+abc</code>\n\n"
+        "⚠️ Bot kanalda administrator bo‘lishi shart.\n"
+        "ℹ️ Yopiq kanal/guruh uchun <code>t.me/+...</code> taklif havolasi emas, <code>-100...</code> raqamli ID "
+        "yoki kanaldagi post havolasi (<code>https://t.me/c/1234567890/45</code>) kerak bo‘ladi.",
         reply_markup=cancel_keyboard(),
     )
 
@@ -1611,22 +1615,99 @@ async def admin_system_callback(callback: CallbackQuery, repo: Repository, db: D
 # FSM: matnli kiritishlar
 # ---------------------------------------------------------------------------
 def _parse_channel_input(text: str) -> tuple[str, str, str | None, str | None]:
-    parts = [p.strip() for p in text.split("|")]
-    if len(parts) < 2 or not parts[0] or not parts[1]:
-        raise ValueError(
-            "Format noto‘g‘ri. Kamida <code>chat_id | nomi</code> ko‘rinishida yuboring."
-        )
+    """Kanal kiritmasini ajratadi va manzilni Bot API uchun chat_id ga normallashtiradi.
+
+    Qabul qiladi:
+    - bitta qiymat: havola (<code>https://t.me/username</code>, <code>t.me/c/...</code>),
+      <code>@username</code> yoki <code>-100...</code> raqamli ID;
+    - to‘liq format: <code>chat_id | nomi | @username | taklif havolasi</code>.
+    """
+    parts = [p.strip() for p in (text or "").split("|")]
     if len(parts) > 4:
         raise ValueError("Juda ko‘p maydon. Format: <code>chat_id | nomi | @username | havola</code>")
-    chat_id = parts[0]
-    title = parts[1]
-    username = parts[2].lstrip("@").strip() or None if len(parts) > 2 else None
-    invite = parts[3].strip() or None if len(parts) > 3 else None
+    if len(parts) == 1:
+        chat_ref, title, username, invite = parts[0], "", None, None
+    else:
+        if not parts[0] or not parts[1]:
+            raise ValueError(
+                "Format noto‘g‘ri. <code>chat_id | nomi</code> ko‘rinishida yoki faqat kanal havolasini yuboring."
+            )
+        chat_ref, title = parts[0], parts[1]
+        username = parts[2].lstrip("@").strip() or None if len(parts) > 2 else None
+        invite = parts[3].strip() or None if len(parts) > 3 else None
+    chat_id, parsed_username = normalize_channel_ref(chat_ref)
+    if parsed_username and not username:
+        username = parsed_username
     if invite and not invite.startswith(("http://", "https://", "tg://")):
         raise ValueError("Taklif havolasi http://, https:// yoki tg:// bilan boshlanishi kerak.")
     if len(chat_id) > 80 or len(title) > 120:
         raise ValueError("Chat ID yoki nomi juda uzun.")
     return chat_id, title[:120], (username[:64] if username else None), (invite[:300] if invite else None)
+
+
+async def _resolve_channel(
+    bot: Bot, chat_id: str, title: str, username: str | None, invite: str | None
+) -> tuple[str, str, str | None, str | None]:
+    """Kanalni Telegram orqali tekshiradi va ma’lumotlarini to‘ldiradi.
+
+    Raqamli chat_id, haqiqiy nom, username va taklif havolasini qaytaradi.
+    Bot kanalni ko‘ra olmasa yoki unda administrator bo‘lmasa ValueError ko‘taradi.
+    """
+    target: int | str = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
+    try:
+        chat = await bot.get_chat(target)
+    except TelegramRetryAfter:
+        raise ValueError("Telegram juda ko‘p so‘rov qaytardi. Birozdan so‘ng qayta urinib ko‘ring.") from None
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        logger.warning("Kanal topilmadi (%s): %s", chat_id, exc)
+        raise ValueError(
+            "Kanal topilmadi. Havola yoki ID noto‘g‘ri, yoxud bot kanalga qo‘shilmagan bo‘lishi mumkin. "
+            "Botni kanalga administrator qilib qo‘shib, qayta yuboring."
+        ) from None
+    except Exception as exc:
+        logger.info("Kanal ma’lumotlarini Telegramdan olib bo‘lmadi: %s", type(exc).__name__)
+        raise ValueError("Telegram bilan aloqada xatolik yuz berdi. Birozdan so‘ng qayta urinib ko‘ring.") from None
+
+    chat_type = str(getattr(chat, "type", "") or "").lower()
+    if chat_type and chat_type not in ("channel", "supergroup", "group"):
+        raise ValueError("Bu manzil kanal yoki guruhga tegishli emas.")
+
+    resolved_chat_id = str(getattr(chat, "id", "") or chat_id).strip()
+    resolved_title = (str(getattr(chat, "title", "") or "") or title or "Kanal")[:120]
+    resolved_username = username
+    chat_username = str(getattr(chat, "username", "") or "").lstrip("@")
+    if chat_username:
+        resolved_username = chat_username[:64]
+
+    bot_id = getattr(bot, "id", None)
+    if bot_id is None:
+        try:
+            bot_id = (await bot.get_me()).id
+        except Exception:
+            bot_id = None
+    if bot_id is not None:
+        check_target: int | str = (
+            int(resolved_chat_id) if resolved_chat_id.lstrip("-").isdigit() else resolved_chat_id
+        )
+        try:
+            member = await bot.get_chat_member(check_target, int(bot_id))
+            bot_status = str(getattr(member, "status", "") or "").lower()
+        except Exception:
+            bot_status = ""
+        if bot_status not in ("administrator", "creator", "owner"):
+            raise ValueError(
+                "Bot bu kanalda administrator emas. Majburiy obunani tekshirish uchun botni kanalga "
+                "administrator qilib qo‘shib, qayta yuboring."
+            )
+
+    resolved_invite = invite
+    if not resolved_invite:
+        chat_invite = str(getattr(chat, "invite_link", "") or "").strip()
+        if chat_invite.startswith(("http://", "https://")):
+            resolved_invite = chat_invite[:300]
+    if not resolved_invite and resolved_username:
+        resolved_invite = f"https://t.me/{resolved_username}"
+    return resolved_chat_id, resolved_title, resolved_username, resolved_invite
 
 
 async def _find_user_for_admin(repo: Repository, raw: str) -> int | None:
@@ -1736,44 +1817,27 @@ async def admin_fsm_text_handler(message: Message, state: Any, repo: Repository,
     if action == "channel_add":
         try:
             chat_id, title, username, invite = _parse_channel_input(text)
+            chat_id, title, username, invite = await _resolve_channel(bot, chat_id, title, username, invite)
         except ValueError as exc:
-            await safe_answer(message, f"❌ {str(exc)}\n\nQaytadan yuboring yoki bekor qiling.")
+            await safe_answer(message, f"❌ {exc}\n\nQaytadan yuboring yoki bekor qiling.")
             return
-        # Telegram orqali kanal ma’lumotlarini aniqlashtirishga urinamiz
-        target: int | str = int(chat_id) if chat_id.lstrip("-").isdigit() else (chat_id if chat_id.startswith("@") else f"@{chat_id}")
-        resolved_title = title
-        resolved_username = username
-        resolved_invite = invite
-        warning = ""
-        try:
-            chat = await bot.get_chat(target)
-            resolved_title = (getattr(chat, "title", None) or title)[:120]
-            if getattr(chat, "username", None):
-                resolved_username = str(chat.username).lstrip("@")[:64]
-            if getattr(chat, "invite_link", None):
-                resolved_invite = str(chat.invite_link)[:300]
-        except Exception as exc:
-            logger.info("Kanal ma’lumotlarini Telegramdan olib bo‘lmadi: %s", type(exc).__name__)
-            warning = (
-                "\n\n⚠️ <i>Telegramdan kanal ma’lumotlarini olishning iloji bo‘lmadi. "
-                "Bot kanalda administrator ekanini tekshiring.</i>"
-            )
         try:
             await repo.add_required_channel(
                 chat_id=chat_id,
-                title=resolved_title,
-                username=resolved_username,
-                invite_link=resolved_invite,
+                title=title,
+                username=username,
+                invite_link=invite,
                 added_by=admin_id,
             )
         except ValueError as exc:
             await safe_answer(message, f"❌ {esc(str(exc))}\n\nBoshqa ma’lumot yuboring yoki bekor qiling.")
             return
-        await repo.log_admin(admin_id, "channel.add", f"chat_id={chat_id}, title={resolved_title}")
+        await repo.log_admin(admin_id, "channel.add", f"chat_id={chat_id}, title={title}")
         await state.clear()
+        invite_line = f"\n🔗 Havola: {esc(invite)}" if invite else ""
         await safe_answer(
             message,
-            f"✅ <b>Kanal qo‘shildi</b>\n\n🏷 {esc(resolved_title)}\n🆔 <code>{esc(chat_id)}</code>{warning}",
+            f"✅ <b>Kanal qo‘shildi</b>\n\n🏷 {esc(title)}\n🆔 <code>{esc(chat_id)}</code>{invite_line}",
             reply_markup=admin_back_keyboard("adm:channels"),
             disable_web_page_preview=True,
         )
@@ -1826,16 +1890,21 @@ async def admin_fsm_text_handler(message: Message, state: Any, repo: Repository,
             return
         try:
             chat_id, title, username, invite = _parse_channel_input(text)
+            chat_id, title, username, invite = await _resolve_channel(bot, chat_id, title, username, invite)
         except ValueError as exc:
-            await safe_answer(message, f"❌ {esc(str(exc))}\n\nQaytadan yuboring yoki bekor qiling.")
+            await safe_answer(message, f"❌ {exc}\n\nQaytadan yuboring yoki bekor qiling.")
             return
-        await repo.update_required_channel(
-            cid,
-            chat_id=chat_id,
-            title=title,
-            username=username,
-            invite_link=invite,
-        )
+        try:
+            await repo.update_required_channel(
+                cid,
+                chat_id=chat_id,
+                title=title,
+                username=username,
+                invite_link=invite,
+            )
+        except ValueError as exc:
+            await safe_answer(message, f"❌ {esc(str(exc))}\n\nBoshqa ma’lumot yuboring yoki bekor qiling.")
+            return
         await repo.log_admin(admin_id, "channel.edit", f"channel_id={cid}, chat_id={chat_id}")
         await state.clear()
         await safe_answer(

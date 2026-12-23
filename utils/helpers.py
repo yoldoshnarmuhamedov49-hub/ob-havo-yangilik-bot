@@ -5,6 +5,7 @@ import html
 import math
 import re
 from typing import Any, Iterable
+from urllib.parse import parse_qs, urlparse
 
 from utils.constants import AQI_CATEGORIES, UNKNOWN_WEATHER, WIND_DIRECTIONS_UZ, WMO_INFO
 
@@ -340,6 +341,73 @@ def format_channel_link(username: str | None, invite_link: str | None = None) ->
     if username:
         return f"https://t.me/{username.lstrip('@')}"
     return None
+
+
+# ---------------------------------------------------------------------------
+# KANAL / GURUH MANZILLARI
+# ---------------------------------------------------------------------------
+_TME_HOSTS = {"t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog", "www.telegram.dog"}
+_TME_RESERVED_PATHS = {"share", "addlist", "addstickers", "proxy", "socks", "iv", "bg", "addemoji", "boost"}
+_USERNAME_RE = re.compile(r"[A-Za-z0-9_]{3,32}")
+_NUMERIC_CHAT_ID_RE = re.compile(r"-?\d{4,20}")
+_INVITE_LINK_ERROR = (
+    "Taklif havolasi (<code>t.me/+...</code>) orqali kanal ID sini aniqlab bo‘lmaydi. "
+    "Birinchi maydonga <code>-100...</code> ID yoki <code>@username</code> yozing, "
+    "havolani esa oxirgi maydonga qo‘ying: "
+    "<code>-1001234567890 | Kanal nomi | @username | https://t.me/+...</code>"
+)
+
+
+def normalize_channel_ref(value: str) -> tuple[str, str | None]:
+    """Kanal/guruh havolasi, @username yoki chat ID dan Bot API uchun chat_id yasaydi.
+
+    Qaytaradi: (chat_id, username). chat_id — raqamli ID satri yoki ``@username``.
+    Tushunarsiz manzil yoki taklif havolasi (t.me/+...) uchun ValueError ko‘taradi.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError("Kanal havolasi yoki chat ID bo‘sh bo‘lishi mumkin emas.")
+    if _NUMERIC_CHAT_ID_RE.fullmatch(raw):
+        return raw, None
+
+    lowered = raw.lower()
+    if lowered.startswith("tg://resolve"):
+        domain = str((parse_qs(urlparse(raw).query).get("domain") or [""])[0]).strip().lstrip("@")
+        if _USERNAME_RE.fullmatch(domain):
+            return f"@{domain}", domain
+        raise ValueError("tg://resolve havolasida kanal username ko‘rsatilmagan.")
+    if lowered.startswith("tg://"):
+        raise ValueError("tg:// havolaning bu turi kanalni aniqlash uchun mos emas.")
+
+    candidate = raw
+    is_url = lowered.startswith(("http://", "https://", "t.me/", "telegram.me/", "telegram.dog/", "www.t.me/"))
+    if is_url:
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        if (parsed.netloc or "").lower() not in _TME_HOSTS:
+            raise ValueError("Faqat <code>t.me</code> havolalarini yuboring.")
+        segments = [seg for seg in parsed.path.split("/") if seg]
+        if segments and segments[0].lower() == "s" and len(segments) > 1:
+            segments = segments[1:]  # t.me/s/<username> ko‘rinishi
+        if not segments:
+            raise ValueError(
+                "Havolada kanal ko‘rsatilmagan: <code>https://t.me/username</code> ko‘rinishida bo‘lishi kerak."
+            )
+        first = segments[0]
+        if first.startswith("+") or first.lower() == "joinchat":
+            raise ValueError(_INVITE_LINK_ERROR)
+        if first.lower() == "c" and len(segments) > 1 and segments[1].isdigit():
+            return f"-100{segments[1]}", None
+        if first.lower() in _TME_RESERVED_PATHS:
+            raise ValueError("Bu havola kanalga tegishli emas.")
+        candidate = first
+
+    username = candidate.lstrip("@")
+    if _USERNAME_RE.fullmatch(username):
+        return f"@{username}", username
+    raise ValueError(
+        "Kanal manzilini tushunmadim. <code>@username</code>, <code>https://t.me/username</code> "
+        "yoki <code>-100...</code> raqamli ID yuboring."
+    )
 
 
 def chunks(items: list[Any], size: int) -> Iterable[list[Any]]:
