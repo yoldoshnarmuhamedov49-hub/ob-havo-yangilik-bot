@@ -124,7 +124,7 @@ async def subscription_check_callback(callback: CallbackQuery, state: Any, repo:
         text = await build_welcome(repo, user_id, callback.from_user.first_name)
         await safe_answer(callback.message, text, reply_markup=main_menu_keyboard(False), disable_web_page_preview=True)
         return
-    await callback.answer("❌ Hali barcha kanallarga obuna bo‘lmagansiz.", show_alert=True)
+    await callback.answer("❌ Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz.", show_alert=True)
     text, markup = build_subscription_prompt(pending)
     try:
         await callback.message.edit_text(text, reply_markup=markup, disable_web_page_preview=True)

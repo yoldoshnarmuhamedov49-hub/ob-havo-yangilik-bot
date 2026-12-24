@@ -50,8 +50,10 @@ def build_subscription_prompt(pending: list[dict[str, Any]]) -> tuple[str, Inlin
     """Obuna bo‘lmagan foydalanuvchi uchun matn va inline klaviatura."""
     lines = [
         "🔐 <b>Botdan foydalanish uchun quyidagi kanallarga obuna bo‘ling:</b>",
-        "",
     ]
+    if any(str(channel.get("status") or "") != "error" for channel in pending):
+        lines.append("❌ <b>Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz.</b>")
+    lines.append("")
     rows: list[list[InlineKeyboardButton]] = []
     for idx, channel in enumerate(pending, start=1):
         title = str(channel.get("title") or channel.get("chat_id") or "Kanal")
@@ -78,8 +80,10 @@ def build_subscription_prompt(pending: list[dict[str, Any]]) -> tuple[str, Inlin
 class SubscriptionMiddleware(BaseMiddleware):
     """Majburiy obuna: getChatMember orqali tekshiradi, adminlarni chetlab o‘tadi.
 
-    - Har bir kanal holati bazada `checked_at` bilan saqlanadi va `cache_minutes`
-      davomida qayta so‘ralmaydi (Telegram limitlarini tejash uchun).
+    - Obuna holati har bir murojaatda Telegramdan qayta tekshiriladi: foydalanuvchi
+      guruh/kanaldan chiqib ketgan bo‘lsa, keyingi xabaridayoq bloklanadi.
+    - Faqat Telegram API xatosi (`error`) `error_cache_minutes` davomida keshlanadi,
+      shunda uzilish paytida har bir xabar uchun qayta so‘rov yuborilmaydi.
     - Tekshirishda API xatosi yuz bersa, foydalanuvchi o‘tkazilmaydi va barcha
       faol adminlarga xabar beriladi (bir xil xato uchun takroriy spam yo‘q).
     """
@@ -87,14 +91,14 @@ class SubscriptionMiddleware(BaseMiddleware):
     def __init__(
         self,
         repo: Repository,
-        cache_minutes: int = 5,
-        result_cache_seconds: float = 3.0,
+        result_cache_seconds: float = 0.0,
+        error_cache_minutes: int = 5,
         error_notify_cooldown: int = 300,
     ) -> None:
         super().__init__()
         self.repo = repo
-        self.cache_minutes = cache_minutes
         self.result_cache_seconds = result_cache_seconds
+        self.error_cache_minutes = error_cache_minutes
         self.error_notify_cooldown = error_notify_cooldown
         self._result_cache: dict[int, tuple[float, bool, list[dict[str, Any]]]] = {}
         self._error_notified: dict[tuple[str, str], float] = {}
@@ -165,7 +169,7 @@ class SubscriptionMiddleware(BaseMiddleware):
             return True, []
 
         now_mono = time.monotonic()
-        if not force:
+        if not force and self.result_cache_seconds > 0:
             cached = self._result_cache.get(user_id)
             if cached and (now_mono - cached[0]) < self.result_cache_seconds:
                 return cached[1], cached[2]
@@ -181,14 +185,13 @@ class SubscriptionMiddleware(BaseMiddleware):
         for channel in channels:
             channel_id = int(channel["id"])
             sub = subs.get(channel_id)
-            status: str | None = None
-            if sub and sub.get("checked_at"):
+            if sub and not force and str(sub.get("status") or "") == "error" and sub.get("checked_at"):
                 checked = parse_utc(sub.get("checked_at"))
-                if checked and (now - checked).total_seconds() < self.cache_minutes * 60:
-                    status = str(sub.get("status") or "")
-            if status is None:
-                status, _ = await self._check_channel(bot, channel, user_id)
-                await self.repo.set_subscription_status(user_id, channel_id, status)
+                if checked and (now - checked).total_seconds() < self.error_cache_minutes * 60:
+                    pending.append({**channel, "status": "error"})
+                    continue
+            status, _ = await self._check_channel(bot, channel, user_id)
+            await self.repo.set_subscription_status(user_id, channel_id, status)
             if status == "subscribed":
                 continue
             pending.append({**channel, "status": status})
@@ -207,7 +210,7 @@ class SubscriptionMiddleware(BaseMiddleware):
         text, markup = build_subscription_prompt(pending)
         if isinstance(event, CallbackQuery):
             try:
-                await event.answer("🔐 Avval kanallarga obuna bo‘ling.", show_alert=True)
+                await event.answer("❌ Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz.", show_alert=True)
             except Exception:
                 pass
             if event.message is not None:

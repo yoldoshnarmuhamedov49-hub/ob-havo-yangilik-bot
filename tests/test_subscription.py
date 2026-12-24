@@ -71,6 +71,7 @@ def test_build_subscription_prompt_lists_channels_and_check_button():
         {"title": "Uchinchi", "chat_id": "-1003", "username": None, "status": "pending"},
     ])
     assert "Birinchi kanal" in text and "Ikkinchi kanal" in text and "Uchinchi" in text
+    assert "Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz" in text
     assert "Hali obuna bo‘lmagansiz" in text
     assert "Tekshirishda xatolik yuz berdi" in text
     assert "sub:check" in text or "Tekshirish" in text
@@ -102,7 +103,7 @@ async def test_check_user_admin_is_exempt_even_with_channels(repo):
     assert bot.member_calls == []
 
 
-async def test_check_user_pending_then_subscribed(repo):
+async def test_check_user_pending_then_subscribed_and_left_is_detected(repo):
     await repo.ensure_user(USER_ID)
     channel_id = await add_channel(repo)
     mw = SubscriptionMiddleware(repo)
@@ -115,21 +116,28 @@ async def test_check_user_pending_then_subscribed(repo):
     subs = await repo.get_user_subscriptions(USER_ID)
     assert subs[channel_id]["status"] == "pending"
 
-    # Kesh tufayli bot qayta so‘ralmaydi; force=True da qayta tekshiriladi.
-    for status in ("member", "administrator", "creator", "owner"):
+    # Obuna bo‘lgach, keyingi murojaatda darhol o‘tadi (eski "pending" keshi yo‘q).
+    bot.member_status[(int(CHANNEL_CHAT_ID), USER_ID)] = "member"
+    ok, pending = await mw.check_user(bot, USER_ID)
+    assert ok is True and pending == []
+    assert len(bot.member_calls) == 2
+    assert (await repo.get_user_subscriptions(USER_ID))[channel_id]["status"] == "subscribed"
+
+    # Guruh/kanaldan chiqib ketsa, keyingi murojaatdayoq bloklanadi.
+    bot.member_status[(int(CHANNEL_CHAT_ID), USER_ID)] = "left"
+    ok, pending = await mw.check_user(bot, USER_ID)
+    assert ok is False
+    assert len(pending) == 1 and pending[0]["status"] == "pending"
+    assert len(bot.member_calls) == 3
+    assert (await repo.get_user_subscriptions(USER_ID))[channel_id]["status"] == "pending"
+
+    # force=True ham jonli tekshiradi va obuna tasdiqlansa o‘tkazadi.
+    for status in ("administrator", "creator", "owner"):
         bot.member_status[(int(CHANNEL_CHAT_ID), USER_ID)] = status
-        if status == "member":
-            await mw.check_user(bot, USER_ID)  # natija keshi — hali eski "pending"
-            assert len(bot.member_calls) == 1
-            fresh = SubscriptionMiddleware(repo, result_cache_seconds=0.0)
-            ok_cached, pending_cached = await fresh.check_user(bot, USER_ID)
-            assert ok_cached is False and len(bot.member_calls) == 1  # DB keshi ham ishlaydi
-            ok, pending = await fresh.check_user(bot, USER_ID, force=True)
-        else:
-            ok, pending = await mw.check_user(bot, USER_ID, force=True)
+        ok, pending = await mw.check_user(bot, USER_ID, force=True)
         assert ok is True and pending == [], status
         assert (await repo.get_user_subscriptions(USER_ID))[channel_id]["status"] == "subscribed"
-    assert len(bot.member_calls) == 5  # dastlabki + member (force) + administrator + creator + owner
+    assert len(bot.member_calls) == 6  # dastlabki + member + left + administrator + creator + owner
 
 
 async def test_check_user_restricted_with_is_member_counts_as_subscribed(repo):
@@ -289,6 +297,7 @@ async def test_call_non_subscriber_message_gets_prompt_not_handler(repo, monkeyp
     assert result is None and calls == []
     assert len(answers) == 1
     assert "Botdan foydalanish uchun quyidagi kanallarga obuna bo‘ling" in answers[0]["text"]
+    assert "Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz" in answers[0]["text"]
     assert answers[0]["text"] == "x" or answers[0]["reply_markup"] is not None
 
 
@@ -309,6 +318,7 @@ async def test_call_non_subscriber_callback_sends_prompt_via_bot(repo, monkeypat
     result = await _run_mw(mw, make_callback(USER_ID, "weather:now", with_message=True), bot, calls, USER_ID)
     assert result is None and calls == []
     assert len(answers) == 1 and answers[0]["show_alert"] is True
+    assert answers[0]["text"] == "❌ Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz."
     assert len(bot.messages) == 1
     assert bot.messages[0]["chat_id"] == USER_ID
     assert "obuna" in bot.messages[0]["text"].lower()
@@ -340,17 +350,13 @@ async def test_call_subscribed_user_reaches_handler(repo, monkeypatch):
     assert result == "handled" and len(calls) == 1
     assert answers == [] and bot.messages == []
 
-    # Obuna bekor qilinsa — endi o‘tkazilmaydi (force orqali yangilangan holat).
+    # Obuna bekor qilinsa — kesh kutilmasdan, keyingi xabardayoq bloklanadi.
     bot.member_status[(int(CHANNEL_CHAT_ID), USER_ID)] = "left"
-    mw.invalidate(USER_ID)
-    await repo.db.execute(
-        "UPDATE subscriptions SET checked_at = ? WHERE user_id = ?",
-        ("2020-01-01T00:00:00+00:00", USER_ID),
-    )
     calls.clear()
     result = await _run_mw(mw, make_message(USER_ID, "🌤 Hozirgi ob-havo"), bot, calls, USER_ID)
     assert result is None and calls == []
     assert len(answers) == 1
+    assert "Siz obuna guruhga yoki kanalga obuna bo‘lmagansiz" in answers[0]["text"]
 
 
 async def test_call_admin_bypasses_subscription(repo, monkeypatch):
