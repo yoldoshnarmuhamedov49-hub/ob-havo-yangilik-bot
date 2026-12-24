@@ -22,7 +22,12 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+)
 from aiohttp import web
 
 from bot.handlers import admin as admin_handlers
@@ -33,6 +38,7 @@ from bot.handlers import precip as precip_handlers
 from bot.handlers import settings as settings_handlers
 from bot.handlers import start as start_handlers
 from bot.handlers import weather as weather_handlers
+from bot.middlewares.private_chat import PrivateChatMiddleware
 from bot.middlewares.subscription import SubscriptionMiddleware
 from bot.middlewares.throttling import ThrottlingMiddleware
 from bot.middlewares.user import UserSyncMiddleware
@@ -219,11 +225,19 @@ async def keepalive_loop(url: str, interval_seconds: int, stop_event: asyncio.Ev
 # Bot buyruqlari
 # ---------------------------------------------------------------------------
 async def set_bot_commands(bot: Bot, admin_ids: Iterable[int] = ()) -> None:
-    """Umumiy va adminlar uchun bot menyusidagi buyruqlarni o‘rnatadi."""
+    """Shaxsiy chatlar va adminlar uchun bot menyusidagi buyruqlarni o‘rnatadi.
+
+    Guruh va kanallarda buyruqlar menyusi ko‘rinmasligi uchun eski umumiy
+    (default) ro‘yxat tozalanadi va buyruqlar faqat shaxsiy chatlarga qo‘yiladi.
+    """
     try:
-        await bot.set_my_commands(PUBLIC_COMMANDS, scope=BotCommandScopeDefault())
+        await bot.delete_my_commands(scope=BotCommandScopeDefault())
     except TelegramAPIError as exc:
-        logger.warning("Umumiy bot buyruqlarini o‘rnatib bo‘lmadi: %s", type(exc).__name__)
+        logger.warning("Umumiy bot buyruqlarini tozalab bo‘lmadi: %s", type(exc).__name__)
+    try:
+        await bot.set_my_commands(PUBLIC_COMMANDS, scope=BotCommandScopeAllPrivateChats())
+    except TelegramAPIError as exc:
+        logger.warning("Shaxsiy chat buyruqlarini o‘rnatib bo‘lmadi: %s", type(exc).__name__)
     for admin_id in admin_ids:
         try:
             await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=int(admin_id)))
@@ -315,8 +329,11 @@ async def run() -> None:
     dp["started_at"] = started_at
     dp["subscription_middleware"] = subscription_middleware
 
+    private_only = PrivateChatMiddleware()
     throttling = ThrottlingMiddleware()
     user_sync = UserSyncMiddleware()
+    for observer in (dp.message, dp.callback_query, dp.edited_message):
+        observer.outer_middleware(private_only)
     for observer in (dp.message, dp.callback_query):
         observer.outer_middleware(throttling)
         observer.outer_middleware(user_sync)

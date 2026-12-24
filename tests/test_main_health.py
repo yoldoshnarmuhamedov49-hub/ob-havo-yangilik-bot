@@ -7,7 +7,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from aiogram import Bot
-from aiogram.types import BotCommandScopeChat, BotCommandScopeDefault
+from aiogram.types import (
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+)
 
 from config import Settings
 from database.db import Database
@@ -185,15 +189,19 @@ class TestSetBotCommands:
     async def test_set_bot_commands_public_and_admin(self):
         bot = MagicMock(spec=Bot)
         bot.set_my_commands = AsyncMock()
+        bot.delete_my_commands = AsyncMock()
         await set_bot_commands(bot, (OWNER_ID,))
-        bot.set_my_commands.assert_any_call(PUBLIC_COMMANDS, scope=BotCommandScopeDefault())
+        bot.delete_my_commands.assert_awaited_once_with(scope=BotCommandScopeDefault())
+        bot.set_my_commands.assert_any_call(PUBLIC_COMMANDS, scope=BotCommandScopeAllPrivateChats())
         bot.set_my_commands.assert_any_call(ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=OWNER_ID))
 
     async def test_set_bot_commands_public_only(self):
         bot = MagicMock(spec=Bot)
         bot.set_my_commands = AsyncMock()
+        bot.delete_my_commands = AsyncMock()
         await set_bot_commands(bot, ())
-        bot.set_my_commands.assert_called_once_with(PUBLIC_COMMANDS, scope=BotCommandScopeDefault())
+        bot.delete_my_commands.assert_awaited_once_with(scope=BotCommandScopeDefault())
+        bot.set_my_commands.assert_called_once_with(PUBLIC_COMMANDS, scope=BotCommandScopeAllPrivateChats())
 
 
 class TestInitialNewsFetch:
